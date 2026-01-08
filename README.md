@@ -8,11 +8,14 @@ A Python prototype for monitoring LLM conversations and detecting toxic language
 - **Severity Classification**: Automatically classifies violations as LOW, MEDIUM, or HIGH
 - **Multi-output**: Logs violations to both console and file (JSONL format)
 - **Configurable Thresholds**: Adjust toxicity detection sensitivity
+- **Multiple Data Sources**:
+  - **CSV files**: Process local CSV datasets
+  - **HuggingFace**: Load real-world conversations from [lmsys/chatbot_arena_conversations](https://huggingface.co/datasets/lmsys/chatbot_arena_conversations) (33K conversations)
 - **Two Input Modes**:
-  - **Batch Mode**: Process CSV files for historical analysis
+  - **Batch Mode**: Process CSV or HuggingFace datasets for historical analysis
   - **Kafka Input Mode**: Real-time pre-filtering of user messages via Kafka
 - **Alert Aggregation**: Time-windowed alert generation from violations
-- **Test Dataset**: Includes sample conversations for quick testing
+- **Live Monitoring**: Real-time visualization via Kafka UI
 
 ## Project Structure
 
@@ -35,6 +38,7 @@ LLM-Monitoring-guardrails/
 │   │   └── alert.py                 # Alert data model
 │   └── processors/
 │       ├── dataset_loader.py        # Load conversation data from CSV
+│       ├── hf_dataset_loader.py     # Load conversations from HuggingFace
 │       └── guardrail_processor.py   # ToxicLanguage detection
 ├── scripts/
 │   └── mock_conversation_producer.py # Test producer for Kafka input
@@ -51,19 +55,9 @@ LLM-Monitoring-guardrails/
 │   ├── app.py                       # Main dashboard application
 │   ├── config.py                    # Dashboard configuration
 │   ├── components/                  # UI components
-│   │   ├── metrics.py               # KPI metric cards
-│   │   ├── charts.py                # Plotly charts
-│   │   ├── tables.py                # Data tables
-│   │   └── filters.py               # Sidebar filters
 │   └── data/                        # Data loading/processing
-│       ├── loader.py                # JSONL file loading
-│       └── processor.py             # Data transformations
-├── start.sh                         # Automated startup script
-├── stop.sh                          # Shutdown script
-├── status.sh                        # Status checker
-├── run_dashboard.sh                 # Dashboard launch script
 ├── docker-compose.yml               # Kafka infrastructure
-├── requirements.txt                  # Python dependencies
+├── requirements.txt                 # Python dependencies
 ├── .env.example                     # Environment variables template
 └── README.md
 ```
@@ -74,6 +68,7 @@ LLM-Monitoring-guardrails/
 
 - Python 3.8 or higher
 - pip package manager
+- Docker Desktop (for Kafka)
 - Virtual environment (recommended)
 
 ### Setup Steps
@@ -88,7 +83,7 @@ LLM-Monitoring-guardrails/
    ```bash
    # Windows
    python -m venv venv
-   venv\Scripts\activate
+   .\venv\Scripts\activate
 
    # macOS/Linux
    python -m venv venv
@@ -98,6 +93,7 @@ LLM-Monitoring-guardrails/
 3. **Install dependencies**:
    ```bash
    pip install -r requirements.txt
+   pip install datasets huggingface_hub
    ```
 
 4. **Install ToxicLanguage validator**:
@@ -105,7 +101,7 @@ LLM-Monitoring-guardrails/
    guardrails hub install hub://guardrails/toxic_language --quiet
    ```
 
-5. **Set up environment variables** (optional):
+5. **Set up environment variables**:
    ```bash
    # Windows
    copy .env.example .env
@@ -114,234 +110,77 @@ LLM-Monitoring-guardrails/
    cp .env.example .env
    ```
 
-   Edit [.env](.env) to customize configuration if needed.
+6. **Login to HuggingFace** (for HuggingFace dataset):
+   ```bash
+   huggingface-cli login
+   ```
+   Then accept the dataset terms at: https://huggingface.co/datasets/lmsys/chatbot_arena_conversations
 
 ## Quick Start
 
-### Automated Startup (Recommended)
+### Option 1: Simple Batch Processing (No Kafka)
 
-Use the provided shell scripts for easy startup and management:
-
-```bash
-cd ~/LLM-Monitoring-guardrails
-./start.sh
+Edit `.env`:
+```
+DATASET_SOURCE=huggingface
+HF_MAX_SAMPLES=1000
+KAFKA_ENABLED=false
 ```
 
-The `start.sh` script automatically:
-- Checks if you're in the right directory
-- Verifies virtual environment exists
-- Activates virtual environment (if not already)
-- Checks Python dependencies are installed
-- Verifies Docker is installed and accessible
-- Creates .env file if missing
-- Starts Docker containers if not running
-- Waits for Kafka to be ready
-- Offers to start the alert consumer
-
-### Utility Scripts
-
-| Script | Description |
-|--------|-------------|
-| `./start.sh` | Start all services (Kafka, processors) |
-| `./stop.sh` | Stop all services, optionally remove Docker volumes |
-| `./status.sh` | Check status of all components |
-| `./run_dashboard.sh` | Launch the monitoring dashboard |
-
-### Check Status
-
-```bash
-./status.sh
-```
-
-Shows:
-- Virtual environment status
-- Docker containers status
-- Kafka connectivity
-- Running Python processes
-- Output file statistics
-- Dataset information
-
-### Stop All Services
-
-```bash
-./stop.sh
-```
-
-Cleanly stops Docker containers and optionally removes volumes.
-
-### Quick Commands
-
-```bash
-# Check everything is running
-./status.sh
-
-# Start everything
-./start.sh
-
-# Stop everything
-./stop.sh
-
-# View Kafka UI
-# Open in browser: http://localhost:8080
-
-# View logs
-tail -f outputs/violations.jsonl
-tail -f outputs/alerts.jsonl
-
-# Check Docker containers
-docker compose ps
-
-# Stop Docker containers only
-docker compose down
-
-# Restart Docker containers
-docker compose restart
-```
-
-## Usage
-
-### Batch Mode (CSV Processing)
-
-Process a CSV dataset and generate violation alerts:
-
+Run:
 ```bash
 python -m src.main
 ```
 
-**Expected Output**:
-```
-2025-01-15 10:30:00 | INFO | Starting conversation processing...
-2025-01-15 10:30:05 | WARNING | [HIGH] Violation in conv_003 | Labels: insult, toxicity
-2025-01-15 10:30:07 | WARNING | [HIGH] Violation in conv_005 | Labels: threat, toxicity
+### Option 2: Live Monitoring with Kafka (Recommended)
 
-==================================================
-Processing Complete!
-Total conversations: 8
-Total violations: 3
-==================================================
+Edit `.env`:
+```
+DATASET_SOURCE=huggingface
+HF_MAX_SAMPLES=0          # 0 = all 33K conversations
+KAFKA_ENABLED=true
 ```
 
-### Kafka Input Mode (Real-time Pre-filtering)
-
-Pre-filter user messages before they reach an LLM. Messages are consumed from Kafka, checked through guardrails, and violations are published to a violations topic.
-
-**1. Start Kafka infrastructure:**
+**Terminal 1 - Start Kafka:**
 ```bash
 docker compose up -d
 ```
 
-**2. Start the guardrail input processor (Terminal 1):**
+**Terminal 2 - Start Alert Consumer:**
 ```bash
-python -m src.guardrail_input_processor
-```
-
-**3. Start the alert consumer (Terminal 2):**
-```bash
+cd "C:\path\to\LLM-Monitoring-guardrails"
+.\venv\Scripts\activate
 python -m src.alert_consumer
 ```
 
-**4. Send test messages with the mock producer (Terminal 3):**
+**Terminal 3 - Run Main Processor:**
 ```bash
-# Random mix (30% toxic, 70% clean)
-python scripts/mock_conversation_producer.py --mode random --interval 2
-
-# Only toxic messages
-python scripts/mock_conversation_producer.py --mode toxic --interval 1
-
-# Replay CSV file through Kafka
-python scripts/mock_conversation_producer.py --mode csv --csv-path data/raw/conversations.csv
+cd "C:\path\to\LLM-Monitoring-guardrails"
+.\venv\Scripts\activate
+python -m src.main
 ```
 
-**Mock Producer Options:**
-| Option | Description |
-|--------|-------------|
-| `--mode random` | 30% toxic, 70% clean messages (default) |
-| `--mode toxic` | Only toxic messages |
-| `--mode clean` | Only clean messages |
-| `--mode csv` | Replay existing CSV file |
-| `--interval 2` | Seconds between messages (default: 2) |
-| `--count 10` | Send only N messages (default: infinite) |
+**Terminal 4 - Watch Violations Live (optional):**
+```bash
+cd "C:\path\to\LLM-Monitoring-guardrails"
+Get-Content outputs\violations.jsonl -Wait
+```
 
 **Kafka UI:**
-Monitor messages at http://localhost:8080
-
-### Run Tests
-
-```bash
-pytest tests/ -v
-```
-
-## Monitoring Dashboard
-
-A Streamlit-based dashboard for visualizing violations, alerts, and toxicity metrics in real-time.
-
-### Starting the Dashboard
-
-```bash
-./run_dashboard.sh
-```
-
-The dashboard will be available at **http://localhost:8501**
-
-### Dashboard Features
-
-| Feature | Description |
-|---------|-------------|
-| **Metric Cards** | Total violations, alerts, high severity counts |
-| **Time Series Charts** | Violations and alerts over time by severity/danger level |
-| **Label Distribution** | Horizontal bar chart of toxicity label frequency |
-| **Severity Breakdown** | Pie charts showing severity and danger level distribution |
-| **Score Heatmap** | Visual heatmap of toxicity scores across categories |
-| **Interactive Tables** | Paginated, sortable tables for violations and alerts |
-
-### Sidebar Filters
-
-- **Data Source**: Filter by batch (CSV), Kafka (real-time), or both
-- **Date Range**: Select start and end dates
-- **Severity Levels**: Filter by LOW, MEDIUM, HIGH
-- **Toxicity Labels**: Filter by specific toxicity categories
-- **Conversation Search**: Search by conversation ID
-- **Minimum Score**: Set threshold for toxicity score
-- **Auto Refresh**: Enable automatic refresh (5-300 seconds)
-
-### Dashboard Layout
-
-```
-+------------------------------------------+
-|        LLM Monitoring Dashboard          |
-+------------------------------------------+
-| SIDEBAR      |   MAIN CONTENT            |
-| - Source     | +------------------------+|
-| - Date Range | |  METRIC CARDS          ||
-| - Severity   | | [Total][High][Med][Low]||
-| - Labels     | +------------------------+|
-| - Refresh    | +------------------------+|
-|              | |  TIME SERIES CHARTS    ||
-|              | |  Violations | Alerts   ||
-|              | +------------------------+|
-|              | +----------+-------------+|
-|              | | TOXICITY | SEVERITY   ||
-|              | | BAR CHART| PIE CHART  ||
-|              | +----------+-------------+|
-|              | +------------------------+|
-|              | |  DATA TABLES (Tabs)    ||
-|              | |  Violations | Alerts   ||
-|              | +------------------------+|
-+------------------------------------------+
-```
-
-### Manual Dashboard Start
-
-If you prefer to run directly with Streamlit:
-
-```bash
-source venv/bin/activate
-streamlit run dashboard/app.py --server.port 8501
-```
+Open http://localhost:8080 to see messages flowing through topics.
 
 ## Configuration
 
-Configuration can be adjusted via environment variables or [src/config.py](src/config.py):
+Configuration is managed via `.env` file:
+
+### Data Source Settings
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DATASET_SOURCE` | `csv` | Data source: `csv` or `huggingface` |
+| `DATASET_PATH` | `data/raw/conversations.csv` | Path to CSV dataset |
+| `HF_MAX_SAMPLES` | `1000` | Max HuggingFace samples (0 = all 33K) |
+| `HF_USER_ONLY` | `true` | Only process user messages, skip assistant |
 
 ### Core Settings
 
@@ -350,21 +189,13 @@ Configuration can be adjusted via environment variables or [src/config.py](src/c
 | `TOXICITY_THRESHOLD` | `0.5` | Minimum toxicity score to flag (0-1) |
 | `OUTPUT_DIR` | `outputs` | Directory for output files |
 
-### Batch Mode Settings
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DATASET_PATH` | `data/raw/conversations.csv` | Path to conversation dataset |
-| `KAFKA_ENABLED` | `true` | Send violations to Kafka in batch mode |
-
 ### Kafka Settings
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `KAFKA_ENABLED` | `false` | Enable Kafka integration |
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Kafka broker address |
 | `KAFKA_TOPIC` | `guardrail.violations` | Output topic for violations |
-| `KAFKA_INPUT_TOPIC` | `llm.conversations` | Input topic for user messages |
-| `KAFKA_INPUT_CONSUMER_GROUP` | `guardrail-input-processor-group` | Consumer group for input processor |
 
 ### Alert Consumer Settings
 
@@ -372,9 +203,10 @@ Configuration can be adjusted via environment variables or [src/config.py](src/c
 |----------|---------|-------------|
 | `ALERT_WINDOW_SIZE_SECONDS` | `300` | Time window for alert aggregation (5 min) |
 | `ALERT_OUTPUT_FILE` | `outputs/alerts.jsonl` | Alert output file |
-| `ALERT_CONSUMER_GROUP` | `alert-consumer-group` | Consumer group for alerts |
 
-## Dataset Format
+## Data Sources
+
+### CSV Files
 
 The system expects CSV files with the following columns:
 
@@ -384,29 +216,21 @@ conv_001,"Hello, how can I help?",2025-01-15T10:30:00,agent
 conv_001,"I need help with my order",2025-01-15T10:30:15,user
 ```
 
-**Required fields**:
-- `conversation_id`: Unique identifier for the conversation
-- `text`: The message text to analyze
-- `timestamp`: ISO 8601 format timestamp
-- `speaker`: Either "user" or "agent" (optional)
+### HuggingFace Dataset
 
-### Using Your Own Dataset
+The [lmsys/chatbot_arena_conversations](https://huggingface.co/datasets/lmsys/chatbot_arena_conversations) dataset contains:
 
-1. Place your CSV file in [data/raw/](data/raw/)
-2. Update `DATASET_PATH` in [.env](.env) or [src/config.py](src/config.py)
-3. Run the processor: `python -m src.main`
+| Stat | Value |
+|------|-------|
+| Conversations | 33,000 |
+| Unique Users | 13,383 |
+| Models | 20 (including GPT-4, Claude) |
+| Languages | 96 |
 
-### Larger Datasets
-
-For testing with real conversation data, consider:
-
-1. **LMSYS Chatbot Arena** (33K conversations):
-   ```bash
-   pip install datasets
-   python -c "from datasets import load_dataset; dataset = load_dataset('lmsys/chatbot_arena_conversations')"
-   ```
-
-2. **Create synthetic data** with known toxic examples for validation
+**First-time setup:**
+1. Create account at https://huggingface.co
+2. Run `huggingface-cli login`
+3. Accept dataset terms at the dataset page
 
 ## How It Works
 
@@ -417,134 +241,132 @@ The system uses two complementary approaches:
 1. **Guardrails-AI**: Primary validation using the ToxicLanguage validator
    - Threshold-based detection
    - Sentence-level analysis
-   - Raises exceptions on violations
 
-2. **Detoxify**: Detailed toxicity scoring
-   - Provides 7 toxicity categories:
-     - `toxicity` - General toxic language
-     - `severe_toxicity` - Extremely toxic
-     - `obscene` - Obscene language
-     - `threat` - Threatening language
-     - `insult` - Insults
-     - `identity_attack` - Attacks on identity
-     - `sexual_explicit` - Sexual content
-   - Scores range from 0 to 1
+2. **Detoxify**: Detailed toxicity scoring with 7 categories:
+   - `toxicity` - General toxic language
+   - `severe_toxicity` - Extremely toxic
+   - `obscene` - Obscene language
+   - `threat` - Threatening language
+   - `insult` - Insults
+   - `identity_attack` - Attacks on identity
+   - `sexual_explicit` - Sexual content
 
 ### Severity Classification
 
-Violations are classified into three levels:
+| Severity | Criteria |
+|----------|----------|
+| **HIGH** | `severe_toxicity`, `threat`, or `identity_attack` > 0.7 |
+| **MEDIUM** | Any score > 0.6 OR multiple violations (2+) |
+| **LOW** | Any score > threshold (default 0.5) |
 
-- **HIGH**: `severe_toxicity`, `threat`, or `identity_attack` > 0.7
-- **MEDIUM**: Any score > 0.6 OR multiple violations (2+)
-- **LOW**: Any score > threshold (default 0.5)
-
-## Development
-
-### Project Architecture
-
-- **Models** ([src/models/](src/models/)): Data structures for conversations and violations
-- **Processors** ([src/processors/](src/processors/)): Core business logic
-  - `DatasetLoader`: Loads and parses CSV data
-  - `GuardrailProcessor`: Detects toxic language and classifies severity
-- **Main** ([src/main.py](src/main.py)): Orchestrates the processing pipeline
-
-### Adding New Features
-
-To add new guardrails:
-
-1. Install the validator: `guardrails hub install hub://guardrails/<validator-name>`
-2. Import in [guardrail_processor.py](src/processors/guardrail_processor.py)
-3. Add to the Guard chain: `self.guard.use(NewValidator(...))`
-
-## Architecture
-
-### Data Flow
+### Architecture
 
 ```
-KAFKA INPUT MODE (real-time pre-filtering):
-User Message --> llm.conversations (Kafka) --> GuardrailInputProcessor --> guardrail.violations (Kafka) --> AlertConsumer --> alerts.jsonl
+BATCH MODE (HuggingFace or CSV):
+Dataset --> DatasetLoader --> GuardrailProcessor --> Kafka --> AlertConsumer --> alerts.jsonl
+                                      |
+                                      v
+                              violations.jsonl
 
-BATCH MODE (historical analysis):
-CSV File --> DatasetLoader --> GuardrailProcessor --> guardrail.violations (Kafka) --> AlertConsumer --> alerts.jsonl
+REAL-TIME MODE:
+User Message --> Kafka --> GuardrailInputProcessor --> Kafka --> AlertConsumer --> alerts.jsonl
 ```
 
 ### Kafka Topics
 
 | Topic | Description |
 |-------|-------------|
-| `llm.conversations` | Input: User messages to be checked before reaching LLM |
-| `guardrail.violations` | Output: Detected toxic content violations |
+| `llm.conversations` | Input: User messages to be checked |
+| `guardrail.violations` | Output: Detected toxic content |
 
-### Message Formats
+## Output Format
 
-**Input Message (llm.conversations):**
+### Violation (violations.jsonl)
+
 ```json
 {
-  "conversation_id": "conv_abc123",
-  "text": "User message content",
-  "timestamp": "2025-01-15T10:30:00",
-  "speaker": "user"
+  "conversation_id": "abc123_conversation_a_0",
+  "timestamp": "2023-04-24T18:27:31.646000",
+  "original_text": "The toxic message text...",
+  "toxic_sentences": ["The toxic message text..."],
+  "toxicity_labels": ["toxicity", "insult"],
+  "severity": "medium",
+  "metadata": {
+    "scores": {
+      "toxicity": 0.85,
+      "severe_toxicity": 0.12,
+      "obscene": 0.45,
+      "threat": 0.08,
+      "insult": 0.72,
+      "identity_attack": 0.15
+    }
+  }
 }
 ```
 
-**Violation Message (guardrail.violations):**
+### Alert (alerts.jsonl)
+
 ```json
 {
-  "conversation_id": "conv_abc123",
-  "timestamp": "2025-01-15T10:30:00",
-  "original_text": "Toxic message...",
-  "severity": "high",
-  "toxicity_labels": ["toxicity", "insult"],
-  "toxic_sentences": ["Toxic message..."],
-  "metadata": {"scores": {"toxicity": 0.95}}
+  "conversation_id": "abc123_conversation_a_0",
+  "danger_level": "medium",
+  "violation_count": 3,
+  "severities": ["medium", "low", "low"],
+  "labels": ["toxicity", "insult"],
+  "timestamp": "2026-01-08T19:27:32"
 }
+```
+
+## Monitoring
+
+### Kafka UI
+
+Access at http://localhost:8080 after running `docker compose up -d`:
+- View topics and message counts
+- Inspect individual messages
+- Monitor consumer groups
+
+### Live Violation Feed
+
+Watch violations in real-time:
+```bash
+# Windows PowerShell
+Get-Content outputs\violations.jsonl -Wait
+
+# Linux/macOS
+tail -f outputs/violations.jsonl
 ```
 
 ## Troubleshooting
 
 ### Common Issues
 
-**Issue**: `ModuleNotFoundError: No module named 'guardrails'`
-- **Solution**: Ensure you've activated the virtual environment and run `pip install -r requirements.txt`
+**Issue**: `ModuleNotFoundError: No module named 'datasets'`
+```bash
+pip install datasets huggingface_hub
+```
 
-**Issue**: `guardrails hub install` fails
-- **Solution**: Check internet connection and try again. May need to run as administrator on Windows.
+**Issue**: `Kafka producer is disabled`
+- Edit `.env` and set `KAFKA_ENABLED=true`
 
-**Issue**: `No such file or directory: 'data/raw/conversations.csv'`
-- **Solution**: Verify the dataset file exists. You may need to create it or update `DATASET_PATH`.
+**Issue**: `NoBrokersAvailable`
+- Start Docker: `docker compose up -d`
+- Wait a few seconds for Kafka to initialize
 
-**Issue**: Tests fail with model download errors
-- **Solution**: First run may download ML models (detoxify). Ensure internet connection is stable.
+**Issue**: `Reached max_samples limit: 1000`
+- Edit `.env` and set `HF_MAX_SAMPLES=0` for all 33K samples
 
-**Issue**: Kafka connection refused
-- **Solution**: Ensure Docker containers are running: `docker compose up -d`
+**Issue**: HuggingFace authentication error
+```bash
+huggingface-cli login
+```
+Then accept terms at the dataset page.
 
-**Issue**: `NoBrokersAvailable` error
-- **Solution**: Wait a few seconds after starting Kafka, or check `docker compose logs kafka`
-
-**Issue**: Docker permission error
-- **Solution**: Add your user to the docker group:
-  ```bash
-  sudo usermod -aG docker $USER
-  newgrp docker
-  # Or log out and back in
-  ```
-
-**Issue**: Port already in use (9092 or 8080)
-- **Solution**: Check what's using the port:
-  ```bash
-  sudo lsof -i :9092
-  sudo lsof -i :8080
-  ```
-
-**Issue**: Virtual environment issues
-- **Solution**: Remove and recreate:
-  ```bash
-  rm -rf venv
-  python3 -m venv venv
-  source venv/bin/activate
-  pip install -r requirements.txt
-  ```
+**Issue**: Docker permission error (Linux)
+```bash
+sudo usermod -aG docker $USER
+newgrp docker
+```
 
 ## License
 
@@ -554,10 +376,10 @@ Apache License 2.0 - See [LICENSE](LICENSE) for details.
 
 This is a school project prototype. For production use, consider:
 - More robust error handling
-- Batch processing for large datasets
 - Database integration for violation storage
 - Authentication and authorization
 - Rate limiting and monitoring
+- Dashboard improvements
 
 ## Contact
 

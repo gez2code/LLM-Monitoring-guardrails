@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
 @dataclass
 class Config:
     DATASET_PATH: str = os.getenv("DATASET_PATH", "data/raw/conversations.csv")
@@ -12,10 +13,16 @@ class Config:
     HIGH_SEVERITY_THRESHOLD: float = 0.7
     MEDIUM_SEVERITY_THRESHOLD: float = 0.6
 
+    # Dataset source settings
+    DATASET_SOURCE: str = os.getenv("DATASET_SOURCE", "csv")
+    HF_MAX_SAMPLES: int = int(os.getenv("HF_MAX_SAMPLES", "0"))
+    HF_USER_ONLY: bool = os.getenv("HF_USER_ONLY", "true").lower() == "true"
+
     # Kafka configuration
     KAFKA_ENABLED: bool = os.getenv("KAFKA_ENABLED", "false").lower() == "true"
     KAFKA_BOOTSTRAP_SERVERS: str = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
     KAFKA_TOPIC: str = os.getenv("KAFKA_TOPIC", "guardrail.violations")
+
 
 @dataclass
 class AlertConfig:
@@ -25,6 +32,7 @@ class AlertConfig:
     ALERT_WINDOW_SIZE_SECONDS: int = int(os.getenv("ALERT_WINDOW_SIZE_SECONDS", "300"))
     ALERT_OUTPUT_FILE: str = os.getenv("ALERT_OUTPUT_FILE", "outputs/alerts.jsonl")
     ALERT_CONSUMER_GROUP: str = os.getenv("ALERT_CONSUMER_GROUP", "alert-consumer-group")
+
 
 @dataclass
 class KafkaInputConfig:
