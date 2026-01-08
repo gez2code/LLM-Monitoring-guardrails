@@ -2,16 +2,27 @@ import json
 from pathlib import Path
 from src.config import Config
 from src.processors.dataset_loader import DatasetLoader
+from src.processors.hf_dataset_loader import HFDatasetLoader
 from src.processors.guardrail_processor import GuardrailProcessor
 from src.kafka.violation_producer import ViolationProducer
 from loguru import logger
+
 
 def main():
     # Load configuration
     config = Config()
 
-    # Initialize components
-    loader = DatasetLoader(config.DATASET_PATH)
+    # Choose loader based on config
+    if config.DATASET_SOURCE == "huggingface":
+        logger.info("Using HuggingFace dataset: lmsys/chatbot_arena_conversations")
+        loader = HFDatasetLoader(
+            max_samples=config.HF_MAX_SAMPLES or None,
+            user_only=config.HF_USER_ONLY
+        )
+    else:
+        logger.info(f"Using CSV dataset: {config.DATASET_PATH}")
+        loader = DatasetLoader(config.DATASET_PATH)
+
     processor = GuardrailProcessor(threshold=config.TOXICITY_THRESHOLD)
     producer = ViolationProducer(
         bootstrap_servers=config.KAFKA_BOOTSTRAP_SERVERS,
@@ -62,12 +73,13 @@ def main():
                         stats['kafka_sent'] += 1
                     else:
                         stats['kafka_failed'] += 1
+
     finally:
         # Ensure Kafka producer is closed
         producer.close()
 
     # Summary
-    logger.info("\n" + "="*50)
+    logger.info("\n" + "=" * 50)
     logger.info("Processing Complete!")
     logger.info(f"Total conversations: {stats['total_conversations']}")
     logger.info(f"Total violations: {stats['total_violations']}")
@@ -80,7 +92,8 @@ def main():
     if stats['kafka_failed'] > 0:
         logger.warning(f"  Messages failed: {stats['kafka_failed']}")
     logger.info(f"\nResults saved to: {output_file}")
-    logger.info("="*50)
+    logger.info("=" * 50)
+
 
 if __name__ == "__main__":
     main()
